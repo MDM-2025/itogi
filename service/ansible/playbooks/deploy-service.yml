@@ -1,0 +1,78 @@
+---
+- name: Deploy Skillbox Go Application
+  hosts: app-server
+  vars:
+    app_directory: "/opt/skillbox-app"
+    container_name: "skillbox-app"
+    
+  tasks:
+    - name: Stop and remove existing container
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        state: absent
+        stop_timeout: 30
+
+    - name: Create application directory
+      ansible.builtin.file:
+        path: "{{ app_directory }}"
+        state: directory
+        mode: '0755'
+
+    - name: Check current working directory
+      ansible.builtin.shell:
+        cmd: "pwd && ls -la ../"
+      register: dir_check
+      delegate_to: localhost
+
+    - name: Debug directory check
+      ansible.builtin.debug:
+        var: dir_check.stdout
+
+    - name: Copy from absolute path
+      ansible.builtin.synchronize:
+        src: "/home/maxim/itogi/service/"
+        dest: "{{ app_directory }}/"
+        recursive: yes
+
+    - name: Verify copied files
+      ansible.builtin.shell:
+        cmd: "find {{ app_directory }} -name 'Dockerfile' -o -name 'app.go' -o -name 'go.mod' | head -10"
+      register: file_check
+
+    - name: Debug file check
+      ansible.builtin.debug:
+        var: file_check.stdout
+
+    - name: List app directory contents
+      ansible.builtin.shell:
+        cmd: "ls -la {{ app_directory }}/"
+      register: ls_check
+
+    - name: Debug ls check
+      ansible.builtin.debug:
+        var: ls_check.stdout
+
+    - name: Build Docker image from source
+      community.docker.docker_image:
+        build:
+          path: "{{ app_directory }}"
+          dockerfile: "docker/Dockerfile"
+        name: "skillbox/app:latest"
+        source: build
+        force_source: yes
+
+    - name: Ensure Docker network exists
+      community.docker.docker_network:
+        name: "skillbox-network"
+        state: present
+
+    - name: Run application container
+      community.docker.docker_container:
+        name: "{{ container_name }}"
+        image: "skillbox/app:latest"
+        state: started
+        restart_policy: always
+        ports:
+          - "8080:8080"
+        networks:
+          - name: "skillbox-network"

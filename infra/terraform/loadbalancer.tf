@@ -1,0 +1,32 @@
+resource "yandex_lb_network_load_balancer" "app_balancer" {
+  name = "app-balancer"
+
+  listener {
+    name = "http-listener"
+    port = 80
+    external_address_spec {
+      ip_version = "ipv4"
+    }
+  }
+
+  attached_target_group {
+    target_group_id = yandex_lb_target_group.app_target_group.id
+
+    healthcheck {
+      name = "tcp"
+      tcp_options {
+        port = 8080  # TCP проверка порта 8080
+      }
+    }
+  }
+}
+
+resource "yandex_lb_target_group" "app_target_group" {
+  name      = "app-target-group"
+  region_id = "ru-central1"
+
+  target {
+    subnet_id = data.yandex_vpc_subnet.default.id
+    address   = "10.128.0.20"
+  }
+}

@@ -1,0 +1,4 @@
+app_name: "skillbox-app"
+docker_image: "your-registry/skillbox-app"
+docker_image_version: "latest" 
+service_port: 8080
