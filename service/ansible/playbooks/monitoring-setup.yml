@@ -1,0 +1,296 @@
+# playbooks/monitoring-setup.yaml
+---
+- name: Setup Monitoring Stack
+  hosts: monitoring
+  become: yes
+  vars:
+    prometheus_version: "2.47.0"
+    alertmanager_version: "0.25.0"
+    grafana_version: "10.1.0"
+    grafana_admin_password: "admin123"
+
+  tasks:
+    - name: Create monitoring users
+      user:
+        name: "{{ item }}"
+        system: yes
+        shell: /bin/false
+        home: "/opt/{{ item }}"
+        state: present
+      loop:
+        - prometheus
+        - alertmanager
+        - grafana
+
+    - name: Create directories
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner | default('prometheus') }}"
+        group: "{{ item.group | default('prometheus') }}"
+      loop:
+        - path: /opt/prometheus
+        - path: /opt/alertmanager
+          owner: alertmanager
+          group: alertmanager
+        - path: /opt/grafana
+          owner: grafana
+          group: grafana
+        - path: /etc/prometheus
+        - path: /etc/alertmanager
+          owner: alertmanager
+          group: alertmanager
+        - path: /etc/prometheus/consoles
+
+    # Установка Prometheus
+    - name: Download Prometheus
+      get_url:
+        url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"
+        dest: "/tmp/prometheus.tar.gz"
+
+    - name: Extract Prometheus
+      unarchive:
+        src: "/tmp/prometheus.tar.gz"
+        dest: /tmp
+        remote_src: yes
+
+    - name: Install Prometheus binaries
+      copy:
+        src: "/tmp/prometheus-{{ prometheus_version }}.linux-amd64/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        owner: prometheus
+        group: prometheus
+        mode: '0755'
+        remote_src: yes
+      loop:
+        - prometheus
+        - promtool
+
+
+    # Конфигурация Prometheus
+    - name: Create Prometheus configuration
+      copy:
+        content: |
+          global:
+            scrape_interval: 15s
+            evaluation_interval: 15s
+
+          rule_files:
+            - "/etc/prometheus/alerting_rules.yml"
+
+          alerting:
+            alertmanagers:
+              - static_configs:
+                  - targets:
+                     - "localhost:9093"
+
+          scrape_configs:
+            - job_name: 'prometheus'
+              static_configs:
+                - targets: ['localhost:9090']
+
+            - job_name: 'node_exporter'
+              static_configs:
+                - targets: [
+                    '51.250.0.168:9100',  # app-server
+                    '89.169.155.68:9100', # monitoring-server
+                    #'158.160.154.137:9100' # балансировщик
+                  ]
+              scrape_interval: 10s
+
+            #- job_name: 'nginx'
+            #  static_configs:
+            #    - targets: ['158.160.154.137:9113']  # nginx_exporter
+            #    - targets: ['51.250.0.168:9113']  # IP через jump host
+            - job_name: 'app'
+              static_configs:
+                - targets: ['51.250.0.168:8080']  # приложение
+              scrape_interval: 15s
+              metrics_path: /metrics
+        dest: /etc/prometheus/prometheus.yml
+        owner: prometheus
+        group: prometheus
+
+    # правила алертов
+    - name: alerting rules
+      copy:
+        content: |
+          groups:
+          - name: infrastructure_alerts
+            rules:
+            - alert: HighNetworkTraffic
+              expr: rate(node_network_receive_bytes_total[1m]) * 8 > 50000000
+              for: 2m
+              labels:
+                severity: warning
+                team: networking
+              annotations:
+                summary: "High network traffic on {{ '$labels.instance' }}"
+                description: "Host {{ '$labels.instance' }} receives high network traffic (threshold: 50 Mb/s)"
+          
+            - alert: HighCPUUsage
+              expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+              for: 3m
+              labels:
+                severity: warning
+                team: infrastructure
+              annotations:
+                summary: "High CPU usage on {{ '$labels.instance' }}"
+                description: "CPU usage is above 85% threshold"
+          
+            - alert: TargetDown
+              expr: up == 0
+              for: 1m
+              labels:
+                severity: critical
+                team: infrastructure
+              annotations:
+                summary: "Target {{ '$labels.instance' }} is down"
+                description: "{{ '$labels.job' }} on {{ '$labels.instance' }} is not responding"
+          
+            - alert: InfrastructureDown
+              expr: sum(up) == 0
+              for: 30s
+              labels:
+                severity: disaster
+                team: all
+                priority: emergency
+              annotations:
+                summary: "CRITICAL FAILURE: All systems unavailable"
+                description: "ALL monitoring targets are down! Immediate intervention required!"
+        dest: /etc/prometheus/alerting_rules.yml
+        owner: prometheus
+        group: prometheus
+
+    - name: Create Prometheus service
+      copy:
+        content: |
+          [Unit]
+          Description=Prometheus
+          After=network.target
+
+          [Service]
+          User=prometheus
+          Group=prometheus
+          Type=simple
+          ExecStart=/usr/local/bin/prometheus \
+            --config.file=/etc/prometheus/prometheus.yml \
+            --storage.tsdb.path=/opt/prometheus/ \
+            --web.listen-address=:9090 \
+            --web.external-url=http://monitoring.ft-1.ru
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/prometheus.service
+
+    # Установка Alertmanager
+    - name: Download Alertmanager
+      get_url:
+        url: "https://github.com/prometheus/alertmanager/releases/download/v{{ alertmanager_version }}/alertmanager-{{ alertmanager_version }}.linux-amd64.tar.gz"
+        dest: "/tmp/alertmanager.tar.gz"
+
+    - name: Install Alertmanager
+      unarchive:
+        src: "/tmp/alertmanager.tar.gz"
+        dest: /opt/alertmanager/
+        remote_src: yes
+        owner: alertmanager
+        group: alertmanager
+        creates: "/opt/alertmanager/alertmanager-{{ alertmanager_version }}.linux-amd64/alertmanager"
+
+    - name: Create Alertmanager service
+      copy:
+        content: |
+          [Unit]
+          Description=Alertmanager
+          After=network.target
+
+          [Service]
+          User=alertmanager
+          Group=alertmanager
+          Type=simple
+          ExecStart=/opt/alertmanager/alertmanager-{{ alertmanager_version }}.linux-amd64/alertmanager \
+            --config.file=/etc/alertmanager/alertmanager.yml \
+            --storage.path=/opt/alertmanager/data \
+            --web.listen-address=:9093 \
+            --web.external-url=http://monitoring.ft-1.ru/alertmanager
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/alertmanager.service
+
+    - name: Create Alertmanager configuration
+      copy:
+        content: |
+          global:
+            smtp_smarthost: 'localhost:25'
+            smtp_from: 'alertmanager@ft-1.ru'
+          
+          route:
+            group_by: ['alertname']
+            group_wait: 10s
+            group_interval: 10s
+            repeat_interval: 1h
+            receiver: 'web.hook'
+          
+          receivers:
+            - name: 'web.hook'
+              webhook_configs:
+                - url: 'http://127.0.0.1:5001/'
+          
+          inhibit_rules:
+            - source_match:
+                severity: 'critical'
+              target_match:
+                severity: 'warning'
+              equal: ['alertname', 'dev', 'instance']
+        dest: /etc/alertmanager/alertmanager.yml
+        owner: alertmanager
+        group: alertmanager
+
+    # Установка Grafana из локального .deb файла
+    - name: Copy Grafana .deb package
+      copy:
+        src: files/grafana_10.2.2_amd64.deb
+        dest: /tmp/grafana_10.2.2_amd64.deb
+        mode: '0644'
+
+    - name: Install Grafana from local package
+      apt:
+        deb: /tmp/grafana_10.2.2_amd64.deb
+        state: present
+
+    - name: Configure Grafana
+      copy:
+        content: |
+          [server]
+          domain = grafana.ft-1.ru
+          root_url = http://grafana.ft-1.ru
+          serve_from_sub_path = false
+
+          [database]
+          [security]
+          admin_user = admin
+          admin_password = {{ grafana_admin_password }}
+
+          [analytics]
+          check_for_updates = false
+        dest: /etc/grafana/grafana.ini
+      notify: restart grafana
+
+    - name: Start and enable services
+      systemd:
+        name: "{{ item }}"
+        state: started
+        enabled: yes
+        daemon_reload: yes
+      loop:
+        - prometheus
+        - alertmanager
+        - grafana-server
+
+  handlers:
+    - name: restart grafana
+      systemd:
+        name: grafana-server
+        state: restarted

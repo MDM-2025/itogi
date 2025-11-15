@@ -1,0 +1,60 @@
+# playbooks/nginx-monitoring.yaml
+---
+- name: Configure Nginx for monitoring
+  hosts: monitoring
+  become: yes
+
+  tasks:
+    - name: Install Nginx
+      apt:
+        name: nginx
+        state: present
+
+    - name: Create Nginx config for monitoring
+      copy:
+        content: |
+          server {
+            listen 80;
+            server_name monitoring.ft-1.ru;
+            
+            location / {
+              proxy_pass http://localhost:9090;
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+            }
+            
+            location /alertmanager/ {
+              proxy_pass http://localhost:9093/;
+              proxy_set_header Host $host;
+            }
+          }
+
+          server {
+            listen 80;
+            server_name grafana.ft-1.ru;
+            
+            location / {
+              proxy_pass http://localhost:3000;
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $scheme;
+            }
+          }
+        dest: /etc/nginx/sites-available/monitoring
+      
+    - name: Enable monitoring site
+      file:
+        src: /etc/nginx/sites-available/monitoring
+        dest: /etc/nginx/sites-enabled/monitoring
+        state: link
+
+    - name: Remove default site
+      file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: Restart Nginx
+      systemd:
+        name: nginx
+        state: restarted

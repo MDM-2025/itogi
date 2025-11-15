@@ -1,0 +1,40 @@
+# Terraform files
+*.tfstate
+*.tfstate.*
+*.terraform.tfstate.lock.info
+.terraform/
+terraform.tfstate.backup
+.terraform.lock.hcl
+
+# Ansible files
+*.retry
+ansible/vault_pass.txt
+ansible/.vault_password
+
+# Logs
+*.log
+logs/
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# SSL certificates
+*.key
+*.pem
+*.crt
+*.csr
+
+# Environment files
+*.env
+.env.local
+.env.prod
+
+# JSON files 
+# *.json
+
+# Дополнительные файлы
+.DS_Store
+Thumbs.db

@@ -1,0 +1,40 @@
+app_servers:
+  hosts:
+    app-server:
+      ansible_host: 51.250.0.168
+      ansible_user: ubuntu
+      ansible_ssh_private_key_file: ~/.ssh/id_rsa
+
+monitoring:
+  hosts:
+    monitoring-server:
+      ansible_host: 89.169.155.68
+      ansible_user: ubuntu
+      ansible_ssh_private_key_file: ~/.ssh/id_rsa
+
+load_balancer:
+  hosts:
+    load-balancer:
+      ansible_host: 51.250.0.168  # Используем app-server как jump host
+      ansible_user: ubuntu
+      ansible_ssh_private_key_file: ~/.ssh/id_rsa
+
+nodes:
+  hosts:
+    app-server:
+      ansible_host: 51.250.0.168
+      ansible_user: ubuntu
+      ansible_ssh_private_key_file: ~/.ssh/id_rsa
+    monitoring-server:
+      ansible_host: 89.169.155.68
+      ansible_user: ubuntu
+      ansible_ssh_private_key_file: ~/.ssh/id_rsa
+    load-balancer: 
+      ansible_host: 51.250.0.168
+      ansible_user: ubuntu
+      ansible_ssh_private_key_file: ~/.ssh/id_rsa
+
+all:
+  vars:
+    ansible_user: ubuntu
+    ansible_ssh_private_key_file: ~/.ssh/id_rsa

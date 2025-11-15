@@ -1,0 +1,71 @@
+---
+- name: Install Node Exporter on all servers
+  hosts: nodes
+  become: yes
+  vars:
+    node_exporter_version: "1.7.0"  
+    node_exporter_listen_address: "0.0.0.0:9100"
+
+  tasks:
+    - name: Create node_exporter user
+      user:
+        name: node_exporter
+        system: yes
+        shell: /bin/false
+        home: /nonexistent
+        state: present
+
+    - name: Download Node Exporter directly
+      get_url:
+        url: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/node_exporter-{{ node_exporter_version }}.linux-amd64.tar.gz"
+        dest: "/tmp/node_exporter.tar.gz"
+    
+
+    - name: Extract Node Exporter
+      unarchive:
+        src: "/tmp/node_exporter.tar.gz"
+        dest: /tmp
+        remote_src: yes
+
+    - name: Install Node Exporter binary
+      copy:
+        src: "/tmp/node_exporter-{{ node_exporter_version }}.linux-amd64/node_exporter"
+        dest: /usr/local/bin/node_exporter
+        owner: node_exporter
+        group: node_exporter
+        mode: '0755'
+        remote_src: yes
+
+    - name: Create Node Exporter service
+      copy:
+        content: |
+          [Unit]
+          Description=Node Exporter
+          After=network.target
+
+          [Service]
+          User=node_exporter
+          Group=node_exporter
+          Type=simple
+          ExecStart=/usr/local/bin/node_exporter --web.listen-address={{ node_exporter_listen_address }}
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/node_exporter.service
+
+    - name: Reload systemd daemon
+      systemd:
+        daemon_reload: yes
+
+    - name: Restart Node Exporter
+      systemd:
+        name: node_exporter
+        state: restarted
+        enabled: yes
+
+    - name: Check Node Exporter status
+      uri:
+        url: "http://{{ node_exporter_listen_address }}/metrics"
+        method: GET
+      register: node_exporter_check
+      failed_when: node_exporter_check.status != 200

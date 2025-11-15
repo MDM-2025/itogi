@@ -1,0 +1,96 @@
+---
+- name: Deploy Skillbox Go Application (Systemd Version)
+  hosts: app-server
+  become: yes
+  vars:
+    app_name: "skillbox-app"
+    docker_image: "skillbox/app"
+    service_port: 8080
+    
+  tasks:
+    - name: Set docker image version
+      ansible.builtin.set_fact:
+        docker_image_version: "{{ docker_image_version | default('latest') }}"
+
+    - name: Create application directory
+      ansible.builtin.file:
+        path: "/opt/{{ app_name }}"
+        state: directory
+        mode: '0755'
+
+    #- name: Copy application files
+    #  ansible.builtin.synchronize:
+    #    src: "/home/maxim/itogi/service/"
+    #    dest: "/opt/{{ app_name }}/"
+    #    recursive: yes
+
+    - name: Remove existing directory
+      ansible.builtin.file:
+        path: "/opt/{{ app_name }}"
+        state: absent
+    
+    - name: Clone repository from GitLab with token
+      ansible.builtin.git:
+        repo: "https://gitlab-ci-token:{{ gitlab_token }}@gitlab.com/maximd-itogi/itogi/service.git"
+        dest: "/opt/{{ app_name }}"
+        version: "main"
+      vars:
+        gitlab_token: "{{ lookup('env', 'GITLAB_DEPLOY_TOKEN') }}"
+
+    - name: Install pip3
+      ansible.builtin.apt:
+        name: python3-pip
+        state: present
+        update_cache: yes
+    
+    - name: Install Docker SDK for Python
+      ansible.builtin.pip:
+        name: docker
+        state: present
+        executable: pip3
+
+    - name: Build Docker image from source
+      community.docker.docker_image:
+        build:
+          path: "/opt/{{ app_name }}"
+          dockerfile: "docker/Dockerfile"
+        name: "{{ docker_image }}:{{ docker_image_version }}"
+        source: build
+        force_source: yes
+
+    - name: Ensure Docker network exists
+      community.docker.docker_network:
+        name: "skillbox-network"
+        state: present
+
+    - name: Stop and remove existing container (direct)
+      community.docker.docker_container:
+        name: "{{ app_name }}"
+        state: absent
+      ignore_errors: yes
+
+    - name: Deploy systemd unit file
+      ansible.builtin.template:
+        src: "../templates/skillbox-app.service.j2"
+        dest: "/etc/systemd/system/{{ app_name }}.service"
+        mode: '0644'
+      notify: reload systemd
+
+    - name: Enable and start service
+      ansible.builtin.systemd:
+        name: "{{ app_name }}"
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    - name: Verify service is running
+      ansible.builtin.wait_for:
+        port: "{{ service_port }}"
+        host: "127.0.0.1"
+        delay: 5
+        timeout: 30
+
+  handlers:
+    - name: reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: yes
